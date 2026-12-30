@@ -1,0 +1,45 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: freshcast
+      POSTGRES_PASSWORD: freshcast
+      POSTGRES_DB: freshcast
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U freshcast"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: .
+    environment:
+      FRESHCAST_DATABASE_URL: postgresql+psycopg://freshcast:freshcast@db:5432/freshcast
+      FRESHCAST_MODEL_DIR: /app/artifacts
+      FRESHCAST_ENVIRONMENT: local
+    volumes:
+      - model_artifacts:/app/artifacts
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+    environment:
+      # Browser calls the API directly on localhost:8000.
+      NEXT_PUBLIC_API_BASE_URL: http://localhost:8000/api/v1
+    ports:
+      - "3000:3000"
+    depends_on:
+      - api
+
+volumes:
+  pgdata:
+  model_artifacts:

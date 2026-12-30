@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install system deps (LightGBM)
+        run: sudo apt-get update && sudo apt-get install -y libgomp1
+      - name: Install Python deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+      - name: Lint
+        run: ruff check src tests scripts
+      - name: Type check
+        run: mypy src || true  # advisory; does not fail the build yet
+      - name: Unit & integration tests
+        run: pytest -q
+      - name: Train + evaluate (smoke) and enforce quality gates
+        run: |
+          python scripts/train.py --stores 2 --days 300 --holdout-days 45 --num-boost-round 120
+          python - <<'PY'
+          import json
+          r = json.load(open("artifacts/eval_report.json"))
+          m = r["forecast_metrics"]
+          # Quality gates: the model must beat seasonal-naive (MASE<1) and keep error bounded.
+          assert m["mase"] < 1.0, f"MASE too high: {m['mase']}"
+          assert m["wape"] < 0.6, f"WAPE too high: {m['wape']}"
+          print("Quality gates passed:", m)
+          PY
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install
+        run: npm install
+      - name: Lint
+        run: npm run lint
+      - name: Build
+        run: npm run build
+        env:
+          NEXT_PUBLIC_API_BASE_URL: http://localhost:8000/api/v1
